@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Workflow Bot</title>
+<style>
+  :root {
+    --bg: #f3f5f4;
+    --surface: #ffffff;
+    --text: #17211e;
+    --muted: #5d6b66;
+    --line: #d9e0dd;
+    --accent: #0d7a63;
+    --accent-text: #ffffff;
+    --ok: #0d7a63;
+    --warn: #b7791f;
+    --bad: #c0392b;
+    --code-bg: #eef2f0;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #101614;
+      --surface: #19211e;
+      --text: #e8efec;
+      --muted: #93a39d;
+      --line: #2b3733;
+      --accent: #3fc1a3;
+      --accent-text: #08201a;
+      --ok: #3fc1a3;
+      --warn: #e0a84a;
+      --bad: #ef6f60;
+      --code-bg: #121a17;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+             max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  main { max-width: 560px; margin: 0 auto; display: grid; gap: 16px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  h1 { font-size: 1.25rem; margin: 0; letter-spacing: -0.01em; }
+  h2 { font-size: 0.95rem; margin: 0 0 12px; color: var(--muted); font-weight: 600; }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 16px;
+  }
+
+  .health { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.ok { background: var(--ok); }
+  .dot.bad { background: var(--bad); }
+  .dot.wait { background: var(--warn); animation: pulse 1s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  .health-text { flex: 1; min-width: 0; font-size: 0.9rem; color: var(--muted); }
+
+  label { display: block; font-size: 0.9rem; font-weight: 600; margin: 0 0 6px; }
+  .field { margin-bottom: 14px; }
+  input, textarea {
+    width: 100%;
+    font: inherit;          /* 16px prevents iOS zoom on focus */
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px;
+  }
+  textarea { min-height: 110px; resize: vertical; }
+  input:focus-visible, textarea:focus-visible, button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  button {
+    font: inherit;
+    font-weight: 600;
+    border: 0;
+    border-radius: 10px;
+    padding: 12px 18px;
+    min-height: 46px;
+    cursor: pointer;
+    background: var(--accent);
+    color: var(--accent-text);
+  }
+  button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  button.full { width: 100%; }
+  button:disabled { opacity: 0.6; cursor: wait; }
+
+  .result-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; font-size: 0.85rem; }
+  .pill { padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .pill.ok { color: var(--ok); border-color: var(--ok); }
+  .pill.bad { color: var(--bad); border-color: var(--bad); }
+  pre {
+    margin: 0;
+    padding: 12px;
+    background: var(--code-bg);
+    border-radius: 10px;
+    font: 0.85rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 340px;
+    overflow: auto;
+  }
+  .hint { font-size: 0.85rem; color: var(--muted); margin: 10px 0 0; }
+  .empty { color: var(--muted); font-size: 0.9rem; margin: 0; }
+
+  ul.history { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  ul.history li { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 0.9rem; }
+  ul.history .when { color: var(--muted); font-size: 0.8rem; }
+  ul.history .msg { overflow-wrap: anywhere; }
+  @media (prefers-reduced-motion: reduce) { .dot.wait { animation: none; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Workflow Bot</h1>
+    <button id="healthBtn" class="secondary" type="button">Check health</button>
+  </header>
+
+  <section class="card" aria-live="polite">
+    <div class="health">
+      <span id="dot" class="dot" aria-hidden="true"></span>
+      <span id="healthText" class="health-text">Backend status not checked yet.</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Send a message</h2>
+    <div class="field">
+      <label for="sender">Sender</label>
+      <input id="sender" type="text" autocomplete="name" placeholder="e.g. Asha" maxlength="100">
+    </div>
+    <div class="field">
+      <label for="message">Message</label>
+      <textarea id="message" placeholder="Type your message to the bot"></textarea>
+    </div>
+    <button id="sendBtn" class="full" type="button">Send message</button>
+    <p class="hint">The first request after a quiet period can take up to a minute while the server wakes up.</p>
+  </section>
+
+  <section class="card" aria-live="polite">
+    <h2>Response</h2>
+    <div id="result"><p class="empty">Send a message to see the bot's reply here.</p></div>
+  </section>
+
+  <section class="card">
+    <h2>This session</h2>
+    <ul id="history" class="history"><li class="empty">No messages sent yet.</li></ul>
+  </section>
+</main>
+
+<script>
+(function () {
+  var BASE = "https://workflow-bot-o2rl.onrender.com";
+  var TIMEOUT_MS = 70000; // allow for Render cold starts
+
+  var $ = function (id) { return document.getElementById(id); };
+  var dot = $("dot"), healthText = $("healthText"), healthBtn = $("healthBtn");
+  var sender = $("sender"), message = $("message"), sendBtn = $("sendBtn");
+  var result = $("result"), history = $("history");
+  var historyCount = 0;
+
+  // Remember the sender name between visits (fails quietly if storage is blocked)
+  try { sender.value = localStorage.getItem("wb_sender") || ""; } catch (e) {}
+
+  function setHealth(state, text) {
+    dot.className = "dot " + state;
+    healthText.textContent = text;
+  }
+
+  function withTimeout(url, options) {
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, TIMEOUT_MS);
+    options = options || {};
+    options.signal = ctrl.signal;
+    return fetch(url, options).finally(function () { clearTimeout(timer); });
+  }
+
+  function prettify(text) {
+    try { return JSON.stringify(JSON.parse(text), null, 2); } catch (e) { return text; }
+  }
+
+  function errorText(err) {
+    if (err && err.name === "AbortError") {
+      return "The request timed out. The server may still be waking up, so try again in a moment.";
+    }
+    return "Could not reach the backend. Check your connection, and make sure the server allows requests from this page (CORS).";
+  }
+
+  // ---- Health check ----
+  function checkHealth() {
+    healthBtn.disabled = true;
+    setHealth("wait", "Checking backend…");
+    var started = Date.now();
+    withTimeout(BASE + "/health")
+      .then(function (res) {
+        return res.text().then(function (body) {
+          var ms = Date.now() - started;
+          if (res.ok) {
+            var detail = prettify(body).replace(/\s+/g, " ").slice(0, 80);
+            setHealth("ok", "Online (" + res.status + ", " + ms + " ms)" + (detail ? " · " + detail : ""));
+          } else {
+            setHealth("bad", "Backend responded with " + res.status + " " + res.statusText);
+          }
+        });
+      })
+      .catch(function (err) { setHealth("bad", errorText(err)); })
+      .finally(function () { healthBtn.disabled = false; });
+  }
+
+  // ---- Send message ----
+  function renderResult(ok, statusLabel, ms, body) {
+    result.innerHTML = "";
+    var meta = document.createElement("div");
+    meta.className = "result-meta";
+    var s = document.createElement("span");
+    s.className = "pill " + (ok ? "ok" : "bad");
+    s.textContent = statusLabel;
+    var t = document.createElement("span");
+    t.className = "pill";
+    t.textContent = ms + " ms";
+    meta.appendChild(s); meta.appendChild(t);
+    var pre = document.createElement("pre");
+    pre.textContent = body || "(empty response)";
+    result.appendChild(meta);
+    result.appendChild(pre);
+  }
+
+  function addHistory(name, text, ok) {
+    if (historyCount === 0) history.innerHTML = "";
+    historyCount++;
+    var li = document.createElement("li");
+    var when = document.createElement("div");
+    when.className = "when";
+    when.textContent = new Date().toLocaleTimeString() + " · " + name + (ok ? "" : " · failed");
+    var msg = document.createElement("div");
+    msg.className = "msg";
+    msg.textContent = text;
+    li.appendChild(when); li.appendChild(msg);
+    history.insertBefore(li, history.firstChild);
+  }
+
+  function send() {
+    var name = sender.value.trim();
+    var text = message.value.trim();
+    if (!name || !text) {
+      renderResult(false, "Missing input", 0, "Enter both a sender and a message before sending.");
+      (name ? message : sender).focus();
+      return;
+    }
+    try { localStorage.setItem("wb_sender", name); } catch (e) {}
+
+    var payload = { sender: name, message: text, timestamp: new Date().toISOString() };
+    sendBtn.disabled = true;
+    sendBtn.textContent = "Sending…";
+    result.innerHTML = '<p class="empty">Waiting for the bot…</p>';
+    var started = Date.now();
+
+    withTimeout(BASE + "/webhook", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    })
+      .then(function (res) {
+        return res.text().then(function (body) {
+          renderResult(res.ok, res.status + " " + (res.statusText || (res.ok ? "OK" : "Error")),
+                       Date.now() - started, prettify(body));
+          addHistory(name, text, res.ok);
+          if (res.ok) message.value = "";
+        });
+      })
+      .catch(function (err) {
+        renderResult(false, "Request failed", Date.now() - started, errorText(err));
+        addHistory(name, text, false);
+      })
+      .finally(function () {
+        sendBtn.disabled = false;
+        sendBtn.textContent = "Send message";
+      });
+  }
+
+  healthBtn.addEventListener("click", checkHealth);
+  sendBtn.addEventListener("click", send);
+  message.addEventListener("keydown", function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") send();
+  });
+})();
+</script>
+</body>
+  </html><!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Workflow Bot</title>
+<style>
+  :root {
+    --bg: #f3f5f4;
+    --surface: #ffffff;
+    --text: #17211e;
+    --muted: #5d6b66;
+    --line: #d9e0dd;
+    --accent: #0d7a63;
+    --accent-text: #ffffff;
+    --ok: #0d7a63;
+    --warn: #b7791f;
+    --bad: #c0392b;
+    --code-bg: #eef2f0;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #101614;
+      --surface: #19211e;
+      --text: #e8efec;
+      --muted: #93a39d;
+      --line: #2b3733;
+      --accent: #3fc1a3;
+      --accent-text: #08201a;
+      --ok: #3fc1a3;
+      --warn: #e0a84a;
+      --bad: #ef6f60;
+      --code-bg: #121a17;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+             max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  main { max-width: 560px; margin: 0 auto; display: grid; gap: 16px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  h1 { font-size: 1.25rem; margin: 0; letter-spacing: -0.01em; }
+  h2 { font-size: 0.95rem; margin: 0 0 12px; color: var(--muted); font-weight: 600; }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 16px;
+  }
+
+  .health { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.ok { background: var(--ok); }
+  .dot.bad { background: var(--bad); }
+  .dot.wait { background: var(--warn); animation: pulse 1s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  .health-text { flex: 1; min-width: 0; font-size: 0.9rem; color: var(--muted); }
+
+  label { display: block; font-size: 0.9rem; font-weight: 600; margin: 0 0 6px; }
+  .field { margin-bottom: 14px; }
+  input, textarea {
+    width: 100%;
+    font: inherit;          /* 16px prevents iOS zoom on focus */
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px;
+  }
+  textarea { min-height: 110px; resize: vertical; }
+  input:focus-visible, textarea:focus-visible, button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  button {
+    font: inherit;
+    font-weight: 600;
+    border: 0;
+    border-radius: 10px;
+    padding: 12px 18px;
+    min-height: 46px;
+    cursor: pointer;
+    background: var(--accent);
+    color: var(--accent-text);
+  }
+  button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  button.full { width: 100%; }
+  button:disabled { opacity: 0.6; cursor: wait; }
+
+  .result-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; font-size: 0.85rem; }
+  .pill { padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .pill.ok { color: var(--ok); border-color: var(--ok); }
+  .pill.bad { color: var(--bad); border-color: var(--bad); }
+  pre {
+    margin: 0;
+    padding: 12px;
+    background: var(--code-bg);
+    border-radius: 10px;
+    font: 0.85rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 340px;
+    overflow: auto;
+  }
+  .hint { font-size: 0.85rem; color: var(--muted); margin: 10px 0 0; }
+  .empty { color: var(--muted); font-size: 0.9rem; margin: 0; }
+
+  ul.history { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  ul.history li { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 0.9rem; }
+  ul.history .when { color: var(--muted); font-size: 0.8rem; }
+  ul.history .msg { overflow-wrap: anywhere; }
+  @media (prefers-reduced-motion: reduce) { .dot.wait { animation: none; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Workflow Bot</h1>
+    <button id="healthBtn" class="secondary" type="button">Check health</button>
+  </header>
+
+  <section class="card" aria-live="polite">
+    <div class="health">
+      <span id="dot" class="dot" aria-hidden="true"></span>
+      <span id="healthText" class="health-text">Backend status not checked yet.</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Send a message</h2>
+    <div class="field">
+      <label for="sender">Sender</label>
+      <input id="sender" type="text" autocomplete="name" placeholder="e.g. Asha" maxlength="100">
+    </div>
+    <div class="field">
+      <label for="message">Message</label>
+      <textarea id="message" placeholder="Type your message to the bot"></textarea>
+    </div>
+    <button id="sendBtn" class="full" type="button">Send message</button>
+    <p class="hint">The first request after a quiet period can take up to a minute while the server wakes up.</p>
+  </section>
+
+  <section class="card" aria-live="polite">
+    <h2>Response</h2>
+    <div id="result"><p class="empty">Send a message to see the bot's reply here.</p></div>
+  </section>
+
+  <section class="card">
+    <h2>This session</h2>
+    <ul id="history" class="history"><li class="empty">No messages sent yet.</li></ul>
+  </section>
+</main>
+
+<script>
+(function () {
+  var BASE = "https://workflow-bot-o2rl.onrender.com";
+  var TIMEOUT_MS = 70000; // allow for Render cold starts
+
+  var $ = function (id) { return document.getElementById(id); };
+  var dot = $("dot"), healthText = $("healthText"), healthBtn = $("healthBtn");
+  var sender = $("sender"), message = $("message"), sendBtn = $("sendBtn");
+  var result = $("result"), history = $("history");
+  var historyCount = 0;
+
+  // Remember the sender name between visits (fails quietly if storage is blocked)
+  try { sender.value = localStorage.getItem("wb_sender") || ""; } catch (e) {}
+
+  function setHealth(state, text) {
+    dot.className = "dot " + state;
+    healthText.textContent = text;
+  }
+
+  function withTimeout(url, options) {
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, TIMEOUT_MS);
+    options = options || {};
+    options.signal = ctrl.signal;
+    return fetch(url, options).finally(function () { clearTimeout(timer); });
+  }
+
+  function prettify(text) {
+    try { return JSON.stringify(JSON.parse(text), null, 2); } catch (e) { return text; }
+  }
+
+  function errorText(err) {
+    if (err && err.name === "AbortError") {
+      return "The request timed out. The server may still be waking up, so try again in a moment.";
+    }
+    return "Could not reach the backend. Check your connection, and make sure the server allows requests from this page (CORS).";
+  }
+
+  // ---- Health check ----
+  function checkHealth() {
+    healthBtn.disabled = true;
+    setHealth("wait", "Checking backend…");
+    var started = Date.now();
+    withTimeout(BASE + "/health")
+      .then(function (res) {
+        return res.text().then(function (body) {
+          var ms = Date.now() - started;
+          if (res.ok) {
+            var detail = prettify(body).replace(/\s+/g, " ").slice(0, 80);
+            setHealth("ok", "Online (" + res.status + ", " + ms + " ms)" + (detail ? " · " + detail : ""));
+          } else {
+            setHealth("bad", "Backend responded with " + res.status + " " + res.statusText);
+          }
+        });
+      })
+      .catch(function (err) { setHealth("bad", errorText(err)); })
+      .finally(function () { healthBtn.disabled = false; });
+  }
+
+  // ---- Send message ----
+  function renderResult(ok, statusLabel, ms, body) {
+    result.innerHTML = "";
+    var meta = document.createElement("div");
+    meta.className = "result-meta";
+    var s = document.createElement("span");
+    s.className = "pill " + (ok ? "ok" : "bad");
+    s.textContent = statusLabel;
+    var t = document.createElement("span");
+    t.className = "pill";
+    t.textContent = ms + " ms";
+    meta.appendChild(s); meta.appendChild(t);
+    var pre = document.createElement("pre");
+    pre.textContent = body || "(empty response)";
+    result.appendChild(meta);
+    result.appendChild(pre);
+  }
+
+  function addHistory(name, text, ok) {
+    if (historyCount === 0) history.innerHTML = "";
+    historyCount++;
+    var li = document.createElement("li");
+    var when = document.createElement("div");
+    when.className = "when";
+    when.textContent = new Date().toLocaleTimeString() + " · " + name + (ok ? "" : " · failed");
+    var msg = document.createElement("div");
+    msg.className = "msg";
+    msg.textContent = text;
+    li.appendChild(when); li.appendChild(msg);
+    history.insertBefore(li, history.firstChild);
+  }
+
+  function send() {
+    var name = sender.value.trim();
+    var text = message.value.trim();
+    if (!name || !text) {
+      renderResult(false, "Missing input", 0, "Enter both a sender and a message before sending.");
+      (name ? message : sender).focus();
+      return;
+    }
+    try { localStorage.setItem("wb_sender", name); } catch (e) {}
+
+    var payload = { sender: name, message: text, timestamp: new Date().toISOString() };
+    sendBtn.disabled = true;
+    sendBtn.textContent = "Sending…";
+    result.innerHTML = '<p class="empty">Waiting for the bot…</p>';
+    var started = Date.now();
+
+    withTimeout(BASE + "/webhook", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    })
+      .then(function (res) {
+        return res.text().then(function (body) {
+          renderResult(res.ok, res.status + " " + (res.statusText || (res.ok ? "OK" : "Error")),
+                       Date.now() - started, prettify(body));
+          addHistory(name, text, res.ok);
+          if (res.ok) message.value = "";
+        });
+      })
+      .catch(function (err) {
+        renderResult(false, "Request failed", Date.now() - started, errorText(err));
+        addHistory(name, text, false);
+      })
+      .finally(function () {
+        sendBtn.disabled = false;
+        sendBtn.textContent = "Send message";
+      });
+  }
+
+  healthBtn.addEventListener("click", checkHealth);
+  sendBtn.addEventListener("click", send);
+  message.addEventListener("keydown", function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") send();
+  });
+})();
+</script>
+</body>
+</html>
